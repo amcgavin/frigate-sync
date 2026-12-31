@@ -1,5 +1,5 @@
 name: Camera Save
-version: "1.4.0"
+version: "1.5.0"
 slug: camera_save
 description: Sync Frigate NVR recordings to S3 as 10-minute concatenated windows
 url: https://github.com/amcgavin/frigate-sync
@@ -20,12 +20,6 @@ options:
   s3_storage_class: STANDARD
   upload_delay_minutes: 15
   cameras: []
-  compress: true
-  crf: 28
-  preset: veryfast
-  max_height: 0
-  fps: 0
-  strip_audio: false
 schema:
   aws_access_key_id: str
   aws_secret_access_key: password
@@ -35,9 +29,3 @@ schema:
   upload_delay_minutes: int
   cameras:
     - str?
-  compress: bool
-  crf: int(0,51)
-  preset: list(ultrafast|superfast|veryfast|faster|fast|medium|slow)
-  max_height: int(0,)
-  fps: int(0,)
-  strip_audio: bool

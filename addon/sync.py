@@ -46,12 +46,6 @@ def load_config() -> dict:
         "s3_storage_class": opts.get("s3_storage_class", "STANDARD"),
         "upload_delay_minutes": int(opts.get("upload_delay_minutes", 15)),
         "cameras": cameras,
-        "compress": bool(opts.get("compress", True)),
-        "crf": int(opts.get("crf", 28)),
-        "preset": opts.get("preset", "veryfast"),
-        "max_height": int(opts.get("max_height", 0)),
-        "fps": int(opts.get("fps", 0)),
-        "strip_audio": bool(opts.get("strip_audio", False)),
     }
 
 
@@ -164,49 +158,21 @@ def collect_segments(camera: str, date: str, hour: str, window_mm: str) -> list[
     return sorted(segments)
 
 
-def concatenate_segments(segments: list[Path], output_path: Path, cfg: dict) -> bool:
+def concatenate_segments(segments: list[Path], output_path: Path) -> bool:
     concat_list = output_path.with_suffix(".txt")
     try:
         concat_list.write_text(
             "\n".join(f"file '{seg.resolve()}'" for seg in segments) + "\n"
         )
-        cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list)]
-        if cfg["compress"]:
-            cmd += ["-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"])]
-            if cfg["max_height"] > 0:
-                cmd += ["-vf", f"scale=-2:'min({cfg['max_height']},ih)'"]
-            if cfg["fps"] > 0:
-                cmd += ["-r", str(cfg["fps"])]
-            if cfg["strip_audio"]:
-                cmd += ["-an"]
-            else:
-                cmd += ["-c:a", "copy"]
-            cmd += ["-movflags", "+faststart"]
-            timeout = 600
-        else:
-            cmd += ["-c", "copy"]
-            timeout = 300
-        cmd.append(str(output_path))
-
         result = subprocess.run(
-            cmd,
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(output_path)],
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=300,
         )
         if result.returncode != 0:
             log.error("ffmpeg failed: %s", result.stderr[-2000:])
             return False
-        if cfg["compress"]:
-            in_bytes = sum(seg.stat().st_size for seg in segments)
-            out_bytes = output_path.stat().st_size
-            pct = (1 - out_bytes / in_bytes) * 100 if in_bytes else 0.0
-            log.info(
-                "Compressed %.1f MB -> %.1f MB (%.0f%% reduction)",
-                in_bytes / 1_048_576,
-                out_bytes / 1_048_576,
-                pct,
-            )
         return True
     except subprocess.TimeoutExpired:
         log.error("ffmpeg timed out for %s", output_path.name)
@@ -259,12 +225,12 @@ def process_window(camera: str, date: str, hour: str, window_mm: str, cfg: dict)
     s3_key = f"{camera}_{start_utc.astimezone().isoformat()}.mp4"
     log.info("Processing %s (%d segments) -> %s", window_key(camera, date, hour, window_mm), len(segments), s3_key)
 
-    if len(segments) == 1 and not cfg["compress"]:
+    if len(segments) == 1:
         return upload_to_s3(segments[0], s3_key, cfg)
 
     with tempfile.TemporaryDirectory(prefix="camera_save_") as tmpdir:
         output_path = Path(tmpdir) / "window.mp4"
-        if not concatenate_segments(segments, output_path, cfg):
+        if not concatenate_segments(segments, output_path):
             return False
         return upload_to_s3(output_path, s3_key, cfg)
 
@@ -337,9 +303,9 @@ def main():
         sys.exit(1)
 
     log.info(
-        "Config: bucket=%s region=%s storage_class=%s delay=%dm cameras=%s compress=%s (crf=%d preset=%s)",
+        "Config: bucket=%s region=%s storage_class=%s delay=%dm cameras=%s",
         cfg["s3_bucket"], cfg["aws_region"], cfg["s3_storage_class"], cfg["upload_delay_minutes"],
-        cfg["cameras"] or "all", cfg["compress"], cfg["crf"], cfg["preset"],
+        cfg["cameras"] or "all",
     )
 
     processed = load_processed()
